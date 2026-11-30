@@ -241,29 +241,51 @@ def bienes_servicios_texto(gs):
 FORMATOS_BIENES_DISC = ("numerado", "json", "terminos")
 
 
-def entrada_discriminativo(name, gs, cfg_disc=None):
-    """Discriminativo: dos entradas, (text = nombre de la marca, text_pair = bienes y servicios).
-
-    cfg_disc (entrada de «discriminativos» en config_modelos.json) decide el formato de text_pair:
-      numerado: "28. términos 35. términos" (por defecto, formato original)
+def texto_bienes(gs, formato="numerado"):
+    """text_pair del discriminativo a partir de goods_and_services, según formato_bienes:
+      numerado: "28. términos 35. términos" (formato original)
       json:     '{"28": "términos", "35": "términos"}' (json.dumps, ensure_ascii=False)
       terminos: "términos; términos"
-    y con lowercase=true se pasan nombre y bienes a minúsculas.
     """
-    cfg_disc = cfg_disc or {}
-    formato = cfg_disc.get("formato_bienes", "numerado")
-    lower = cfg_disc.get("lowercase", False)
     if formato == "numerado":
-        texto_b = bienes_servicios_texto(gs)
-    else:
-        pares = [(str(g.get("classNumber", "")), str(g.get("terms", "")).strip()) for g in gs]
-        if formato == "json":
-            texto_b = json.dumps({num: terms for num, terms in pares}, ensure_ascii=False)
-        else:
-            texto_b = "; ".join(terms for _, terms in pares)
-    if lower:
+        return bienes_servicios_texto(gs)
+    pares = [(str(g.get("classNumber", "")), str(g.get("terms", "")).strip()) for g in gs]
+    if formato == "json":
+        return json.dumps({num: terms for num, terms in pares}, ensure_ascii=False)
+    return "; ".join(terms for _, terms in pares)
+
+
+def preparar_entrada(name, texto_b, cfg_disc=None):
+    """(text, text_pair) del discriminativo; con lowercase=true ambos van en minúsculas."""
+    if (cfg_disc or {}).get("lowercase", False):
         return (name.lower(), texto_b.lower())
     return (name, texto_b)
+
+
+def entrada_discriminativo(name, gs, cfg_disc=None):
+    """Discriminativo desde goods_and_services (lotes y pruebas): (text = nombre, text_pair = bienes).
+
+    cfg_disc (entrada de «discriminativos» en config_modelos.json) decide formato_bienes y lowercase.
+    """
+    cfg_disc = cfg_disc or {}
+    return preparar_entrada(name, texto_bienes(gs, cfg_disc.get("formato_bienes", "numerado")), cfg_disc)
+
+
+def caja_a_gs(texto):
+    """Bienes escritos en la caja de texto -> goods_and_services (para los generativos).
+
+    Acepta el JSON del discriminativo ('{"28": "términos", ...}') o el texto numerado de siempre.
+    """
+    t = (texto or "").strip()
+    if t.startswith("{"):
+        try:
+            d = json.loads(t)
+        except ValueError:
+            d = None
+        if isinstance(d, dict):
+            return [{"classNumber": int(k) if str(k).strip().isdigit() else str(k).strip(),
+                     "terms": str(v).strip()} for k, v in d.items() if str(v).strip()]
+    return texto_a_gs(t)
 
 
 def texto_entrada(entrada):
@@ -569,7 +591,9 @@ def crear_app(args):
     datos = DatosTest(args.test)
     def a_candidato(r):
         gs = r.get("goods_and_services") or []
-        return {"id": str(r.get("id", "")), "name": r.get("name", ""), "goods": gs_a_texto(gs),
+        # Texto de la caja en cada formato del discriminativo: lo que se escribe es lo que recibe el modelo
+        return {"id": str(r.get("id", "")), "name": r.get("name", ""),
+                "goods_textos": {f: texto_bienes(gs, f) for f in FORMATOS_BIENES_DISC},
                 "goods_and_services": gs, "absolute_refusal": a_bool(r.get("absolute_refusal"))}
 
     # Los 10 de siempre (semilla fija) y un grupo de hasta 100 del que sale el botón «aleatorio»
@@ -612,6 +636,10 @@ def crear_app(args):
     def entrada_disc(name, gs, did=None):
         return entrada_discriminativo(name, gs, cfg_disc.get(did or cfg["discriminativos"][0]["id"]))
 
+    def entrada_disc_caja(name, goods, did=None):
+        """Análisis de una marca: el texto de la caja va tal cual como text_pair (solo se aplica lowercase)."""
+        return preparar_entrada(name, goods.strip(), cfg_disc.get(did or cfg["discriminativos"][0]["id"]))
+
     precalculadas = {}
     if args.predicciones:
         with open(args.predicciones, encoding="utf-8") as f:
@@ -623,9 +651,9 @@ def crear_app(args):
 
     def resolver_gs(p):
         c = por_id.get(p.candidato_id or "")
-        if c and c["name"] == p.name and c["goods"].strip() == p.goods.strip():
+        if c and c["name"] == p.name and p.goods.strip() in {t.strip() for t in c["goods_textos"].values()}:
             return c["goods_and_services"]  # sin pérdidas: mismo formato que el dataset
-        return texto_a_gs(p.goods)
+        return caja_a_gs(p.goods)
 
     app = FastAPI(title="Demostrador EUIPO")
     trabajos = {}
@@ -645,7 +673,8 @@ def crear_app(args):
                           ("predictions.jsonl" if precalculadas else "")},
             "clave": {"origen": cliente.origen},
             "modelos": {
-                "discriminativos": [{"id": d["id"], "nombre": d["nombre"]} for d in cfg["discriminativos"]],
+                "discriminativos": [{"id": d["id"], "nombre": d["nombre"], "lowercase": d["lowercase"],
+                                     "formato_bienes": d["formato_bienes"]} for d in cfg["discriminativos"]],
                 "generativos_json": [{"id": g["id"], "nombre": g["nombre"],
                                       "lowercase": g["lowercase"],
                                       "include_class_number": g["include_class_number"]}
@@ -682,15 +711,14 @@ def crear_app(args):
                 random.shuffle(elegidos)
             else:
                 elegidos = random.sample(todos, min(len(todos), args.n_candidatos))
-        return [{k: c[k] for k in ("id", "name", "goods", "absolute_refusal")} for c in elegidos]
+        return [{k: c[k] for k in ("id", "name", "goods_textos", "absolute_refusal")} for c in elegidos]
 
     @app.post("/api/clasificar")
     def clasificar(p: Peticion):
         if not p.name.strip():
             raise HTTPException(400, "Falta el nombre de la marca")
-        gs = resolver_gs(p)
         clf = clasificador_actual(p.discriminativo)
-        entrada = entrada_disc(p.name.strip(), gs, p.discriminativo)
+        entrada = entrada_disc_caja(p.name.strip(), p.goods, p.discriminativo)
         prob = clf.predecir([entrada])[0]
         return {"entrada": texto_entrada(entrada), "entrada_par": {"text": entrada[0], "text_pair": entrada[1]},
                 "probabilidad": prob, "denegacion": prob >= args.umbral,

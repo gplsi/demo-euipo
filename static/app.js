@@ -124,7 +124,18 @@ for (const b of document.querySelectorAll('[data-flujo]')) {
     aplicarFlujo();
   });
 }
-$('sel-disc').addEventListener('change', () => guardar('disc', $('sel-disc').value));
+// Discriminativo elegido y texto de la caja de bienes para un candidato en su formato
+const discActual = () => (estadoServidor
+  && estadoServidor.modelos.discriminativos.find((d) => d.id === $('sel-disc').value)) || null;
+const textoCandidato = (c) => c.goods_textos[(discActual() || {}).formato_bienes || 'numerado'] || '';
+
+$('sel-disc').addEventListener('change', () => {
+  guardar('disc', $('sel-disc').value);
+  // Si hay un candidato sin tocar, se reescribe la caja en el formato del nuevo discriminativo
+  if (candidatoActual) $('gs').value = textoCandidato(candidatoActual);
+  $('entrada').textContent = entradaModelo();
+  reiniciarResultado();
+});
 $('sel-gen').addEventListener('change', () => { guardar('gen', $('sel-gen').value); aplicarFlujo(); });
 
 async function cargarCandidatos(aleatorio = false) {
@@ -174,14 +185,16 @@ function entradaModelo() {
   const nombre = $('nm').value.trim();
   if (!nombre) return '(vacío)';
   if (flujo === 'json') return '(el prompt exacto, con la configuración del modelo, se muestra al analizar)';
-  const gs = $('gs').value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).join(' ');
-  return 'text (nombre):\n' + nombre + '\n\ntext_pair (bienes y servicios):\n' + gs;
+  // El texto de la caja se envía tal cual; solo se pasa a minúsculas si el discriminativo lo pide
+  const d = discActual();
+  const lower = (s) => (d && d.lowercase ? s.toLowerCase() : s);
+  return 'text (nombre):\n' + lower(nombre) + '\n\ntext_pair (bienes y servicios):\n' + lower($('gs').value.trim());
 }
 
 function alCambiarCampos() {
   $('analizar').disabled = !$('nm').value.trim();
   $('entrada').textContent = entradaModelo();
-  if (candidatoActual && ($('nm').value !== candidatoActual.name || $('gs').value !== candidatoActual.goods)) {
+  if (candidatoActual && ($('nm').value !== candidatoActual.name || $('gs').value !== textoCandidato(candidatoActual))) {
     candidatoActual = null;
   }
   reiniciarResultado();
@@ -192,7 +205,7 @@ $('gs').addEventListener('input', alCambiarCampos);
 $('cand').addEventListener('change', (ev) => {
   const c = candidatos.find((x) => x.id === ev.target.value) || null;
   $('nm').value = c ? c.name : '';
-  $('gs').value = c ? c.goods : '';
+  $('gs').value = c ? textoCandidato(c) : '';
   alCambiarCampos();
   candidatoActual = c;
   $('cand-info').hidden = !c;
