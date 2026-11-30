@@ -1,6 +1,6 @@
 {
   "discriminativos": [
-    {"id": "v2.0", "nombre": "Aitana-euipo-absolute-refusals-2.0", "modelo": "Aitana-euipo-absolute-refusals-2.0"}
+    {"id": "v2.0", "nombre": "Aitana-euipo-absolute-refusals-2.0", "modelo": "Aitana-euipo-absolute-refusals-2.0", "lowercase": true, "formato_bienes": "json"}
   ],
   "generativo_clasico": {
     "nombre": "EUIPO_Aitana_2B_S_Instruct_absolute_refusals_v1",

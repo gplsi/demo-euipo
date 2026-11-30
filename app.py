@@ -135,6 +135,12 @@ def cargar_config_modelos(ruta, modelo_clasificador, modelo_generador):
     disc = lista("discriminativos", ("id", "modelo"))
     if not disc:
         raise SystemExit(f"[error] {ruta}: «discriminativos» no puede estar vacía")
+    for d in disc:
+        d["lowercase"] = bool(d.get("lowercase", False))
+        d.setdefault("formato_bienes", "numerado")
+        if d["formato_bienes"] not in FORMATOS_BIENES_DISC:
+            raise SystemExit(f"[error] {ruta}: «formato_bienes» de «{d['id']}» debe ser uno de "
+                             f"{list(FORMATOS_BIENES_DISC)}")
     gen_json = lista("generativos_json", ("id", "modelo"))
     for g in gen_json:
         g["lowercase"] = bool(g.get("lowercase", False))
@@ -232,9 +238,32 @@ def bienes_servicios_texto(gs):
     return " ".join(partes)
 
 
-def entrada_discriminativo(name, gs):
-    """Modelo v2.0: dos entradas, (text = nombre de la marca, text_pair = bienes y servicios)."""
-    return (name, bienes_servicios_texto(gs))
+FORMATOS_BIENES_DISC = ("numerado", "json", "terminos")
+
+
+def entrada_discriminativo(name, gs, cfg_disc=None):
+    """Discriminativo: dos entradas, (text = nombre de la marca, text_pair = bienes y servicios).
+
+    cfg_disc (entrada de «discriminativos» en config_modelos.json) decide el formato de text_pair:
+      numerado: "28. términos 35. términos" (por defecto, formato original)
+      json:     '{"28": "términos", "35": "términos"}' (json.dumps, ensure_ascii=False)
+      terminos: "términos; términos"
+    y con lowercase=true se pasan nombre y bienes a minúsculas.
+    """
+    cfg_disc = cfg_disc or {}
+    formato = cfg_disc.get("formato_bienes", "numerado")
+    lower = cfg_disc.get("lowercase", False)
+    if formato == "numerado":
+        texto_b = bienes_servicios_texto(gs)
+    else:
+        pares = [(str(g.get("classNumber", "")), str(g.get("terms", "")).strip()) for g in gs]
+        if formato == "json":
+            texto_b = json.dumps({num: terms for num, terms in pares}, ensure_ascii=False)
+        else:
+            texto_b = "; ".join(terms for _, terms in pares)
+    if lower:
+        return (name.lower(), texto_b.lower())
+    return (name, texto_b)
 
 
 def texto_entrada(entrada):
@@ -571,12 +600,17 @@ def crear_app(args):
         print("[aviso] Sin LITELLM_API_KEY: la interfaz pedirá la clave; mientras tanto el "
               "discriminativo está SIMULADO.")
 
+    cfg_disc = {d["id"]: d for d in cfg["discriminativos"]}
+
     def clasificador_actual(did=None):
         if not cliente.clave:
             return simulado
         if did and did not in remotos:
             raise HTTPException(400, f"Discriminativo desconocido: {did}")
         return remotos[did or cfg["discriminativos"][0]["id"]]
+
+    def entrada_disc(name, gs, did=None):
+        return entrada_discriminativo(name, gs, cfg_disc.get(did or cfg["discriminativos"][0]["id"]))
 
     precalculadas = {}
     if args.predicciones:
@@ -655,8 +689,8 @@ def crear_app(args):
         if not p.name.strip():
             raise HTTPException(400, "Falta el nombre de la marca")
         gs = resolver_gs(p)
-        entrada = entrada_discriminativo(p.name.strip(), gs)
         clf = clasificador_actual(p.discriminativo)
+        entrada = entrada_disc(p.name.strip(), gs, p.discriminativo)
         prob = clf.predecir([entrada])[0]
         return {"entrada": texto_entrada(entrada), "entrada_par": {"text": entrada[0], "text_pair": entrada[1]},
                 "probabilidad": prob, "denegacion": prob >= args.umbral,
@@ -748,7 +782,7 @@ def crear_app(args):
                     gs = texto_a_gs(gs)
                 fila = {"id": str(r.get("id") or ""), "name": str(r["name"]),
                         "real": a_bool(r["absolute_refusal"])}
-                buf.append((fila, entrada_discriminativo(fila["name"], gs)))
+                buf.append((fila, entrada_disc(fila["name"], gs, did)))
                 if len(buf) >= args.lote:
                     vaciar()
             if buf and not t.get("detener"):
