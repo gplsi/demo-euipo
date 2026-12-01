@@ -260,16 +260,15 @@ def normalizar_caja_json(texto):
 def texto_bienes(gs, formato="numerado"):
     """text_pair del discriminativo a partir de goods_and_services, según formato_bienes:
       numerado: "28. términos 35. términos" (formato original)
-      json:     '{"28": "términos", "35": "términos"}' (json.dumps, ensure_ascii=False)
-    Es el texto que se muestra en la caja (con los puntos finales); el punto final de cada clase
-    se quita al procesar (normalizar_caja_json), no aquí.
+      json:     '{"28": "términos", "35": "términos"}' (json.dumps, ensure_ascii=False,
+                sin el punto final de los términos de cada clase)
       terminos: "términos; términos"
     """
     if formato == "numerado":
         return bienes_servicios_texto(gs)
     pares = [(str(g.get("classNumber", "")), str(g.get("terms", "")).strip()) for g in gs]
     if formato == "json":
-        return json.dumps({num: terms for num, terms in pares}, ensure_ascii=False)
+        return json.dumps({num: sin_punto_final(terms) for num, terms in pares}, ensure_ascii=False)
     return "; ".join(terms for _, terms in pares)
 
 
