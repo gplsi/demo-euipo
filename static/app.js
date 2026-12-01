@@ -186,9 +186,21 @@ function entradaModelo() {
   if (!nombre) return '(vacío)';
   if (flujo === 'json') return '(el prompt exacto, con la configuración del modelo, se muestra al analizar)';
   // El texto de la caja se envía tal cual; solo se pasa a minúsculas si el discriminativo lo pide
+  // y, en formato json, se quita el punto final de cada clase (igual que normalizar_caja_json en app.py)
   const d = discActual();
   const lower = (s) => (d && d.lowercase ? s.toLowerCase() : s);
-  return 'text (nombre):\n' + lower(nombre) + '\n\ntext_pair (bienes y servicios):\n' + lower($('gs').value.trim());
+  let bienes = $('gs').value.trim();
+  if (d && d.formato_bienes === 'json') {
+    try {
+      const o = JSON.parse(bienes);
+      if (o && typeof o === 'object' && !Array.isArray(o)) {
+        const limpio = {};
+        for (const [k, v] of Object.entries(o)) limpio[k] = String(v).trim().replace(/[.\s]+$/, '');
+        bienes = JSON.stringify(limpio).replace(/","/g, '", "').replace(/":"/g, '": "');
+      }
+    } catch (e) { /* no es JSON: se muestra tal cual */ }
+  }
+  return 'text (nombre):\n' + lower(nombre) + '\n\ntext_pair (bienes y servicios):\n' + lower(bienes);
 }
 
 function alCambiarCampos() {

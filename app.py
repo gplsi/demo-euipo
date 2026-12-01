@@ -241,17 +241,34 @@ def bienes_servicios_texto(gs):
 FORMATOS_BIENES_DISC = ("numerado", "json", "terminos")
 
 
+def sin_punto_final(terms):
+    """Quita el punto (o puntos) del final de los términos: así se entrenó el discriminativo JSON."""
+    return str(terms).strip().rstrip(".").rstrip()
+
+
+def normalizar_caja_json(texto):
+    """Caja en formato JSON: quita el punto final de cada clase. Si no es un JSON válido, la deja tal cual."""
+    try:
+        d = json.loads(texto)
+    except ValueError:
+        return texto
+    if not isinstance(d, dict):
+        return texto
+    return json.dumps({str(k): sin_punto_final(v) for k, v in d.items()}, ensure_ascii=False)
+
+
 def texto_bienes(gs, formato="numerado"):
     """text_pair del discriminativo a partir de goods_and_services, según formato_bienes:
       numerado: "28. términos 35. términos" (formato original)
-      json:     '{"28": "términos", "35": "términos"}' (json.dumps, ensure_ascii=False)
+      json:     '{"28": "términos", "35": "términos"}' (json.dumps, ensure_ascii=False,
+                sin el punto final de los términos de cada clase)
       terminos: "términos; términos"
     """
     if formato == "numerado":
         return bienes_servicios_texto(gs)
     pares = [(str(g.get("classNumber", "")), str(g.get("terms", "")).strip()) for g in gs]
     if formato == "json":
-        return json.dumps({num: terms for num, terms in pares}, ensure_ascii=False)
+        return json.dumps({num: sin_punto_final(terms) for num, terms in pares}, ensure_ascii=False)
     return "; ".join(terms for _, terms in pares)
 
 
@@ -637,8 +654,13 @@ def crear_app(args):
         return entrada_discriminativo(name, gs, cfg_disc.get(did or cfg["discriminativos"][0]["id"]))
 
     def entrada_disc_caja(name, goods, did=None):
-        """Análisis de una marca: el texto de la caja va tal cual como text_pair (solo se aplica lowercase)."""
-        return preparar_entrada(name, goods.strip(), cfg_disc.get(did or cfg["discriminativos"][0]["id"]))
+        """Análisis de una marca: el texto de la caja va como text_pair (se aplica lowercase y, en formato
+        json, se quita el punto final de cada clase)."""
+        d = cfg_disc.get(did or cfg["discriminativos"][0]["id"]) or {}
+        texto_b = goods.strip()
+        if d.get("formato_bienes") == "json":
+            texto_b = normalizar_caja_json(texto_b)
+        return preparar_entrada(name, texto_b, d)
 
     precalculadas = {}
     if args.predicciones:
